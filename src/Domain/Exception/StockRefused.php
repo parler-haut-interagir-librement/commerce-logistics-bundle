@@ -67,9 +67,24 @@ final class StockRefused extends DomainException implements DomainError
         return new self(\sprintf('The order %s has no line %s.', $orderNumber, $line));
     }
 
+    public static function notShipping(string $orderNumber, string $line): self
+    {
+        return new self(\sprintf('The line %s of the order %s does not ship: nothing of it leaves in a parcel.', $line, $orderNumber));
+    }
+
     public static function overShipped(string $line, int $asked, int $left): self
     {
         return new self(\sprintf('%d of %s cannot ship: %d are left to ship.', $asked, $line, $left));
+    }
+
+    public static function overCancelled(string $line, int $asked, int $left): self
+    {
+        return new self(\sprintf('%d of %s cannot be cancelled: %d are left to deliver.', $asked, $line, $left));
+    }
+
+    public static function cancellationsNotKept(): self
+    {
+        return new self('The rest of a line cannot be cancelled: no repository keeps the cancellations.');
     }
 
     public static function notOnHand(string $sku, string $location, int $asked, int $onHand): self

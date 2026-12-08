@@ -18,22 +18,27 @@ use Override;
 use Phil\CommerceBundle\Domain\Model\Order;
 use Phil\CommerceBundle\Domain\ValueObject\Sellable;
 use Phil\CommerceBundle\Domain\ValueObject\SellableReference;
+use Phil\CommerceLogisticsBundle\Application\Contract\ShipmentAuthorization;
 use Phil\CommerceLogisticsBundle\Application\Costing;
 use Phil\CommerceLogisticsBundle\Application\InventoryValue;
 use Phil\CommerceLogisticsBundle\Application\Purchasing;
 use Phil\CommerceLogisticsBundle\Application\SerialNumbers;
+use Phil\CommerceLogisticsBundle\Application\Shipments;
 use Phil\CommerceLogisticsBundle\Application\ShippingWaves;
 use Phil\CommerceLogisticsBundle\Application\Stock;
 use Phil\CommerceLogisticsBundle\Domain\Cost\CostEntryKind;
 use Phil\CommerceLogisticsBundle\Domain\Cost\CostingMethod;
 use Phil\CommerceLogisticsBundle\Domain\Cost\VarianceReason;
 use Phil\CommerceLogisticsBundle\Domain\Delivery\DeliveryKind;
+use Phil\CommerceLogisticsBundle\Domain\Delivery\TrackingCorrection;
 use Phil\CommerceLogisticsBundle\Domain\Document\ShippingDocumentKind;
+use Phil\CommerceLogisticsBundle\Domain\Exception\StockRefused;
 use Phil\CommerceLogisticsBundle\Domain\Model\Convention;
 use Phil\CommerceLogisticsBundle\Domain\Model\ConventionQuantity;
 use Phil\CommerceLogisticsBundle\Domain\Model\CostEntry;
 use Phil\CommerceLogisticsBundle\Domain\Model\CostLayer;
 use Phil\CommerceLogisticsBundle\Domain\Model\DeliveryMethod;
+use Phil\CommerceLogisticsBundle\Domain\Model\LineCancellation;
 use Phil\CommerceLogisticsBundle\Domain\Model\Location;
 use Phil\CommerceLogisticsBundle\Domain\Model\PrintJob;
 use Phil\CommerceLogisticsBundle\Domain\Model\PurchaseOrder;
@@ -48,6 +53,7 @@ use Phil\CommerceLogisticsBundle\Domain\Model\StockMovement;
 use Phil\CommerceLogisticsBundle\Domain\Model\StockPolicy;
 use Phil\CommerceLogisticsBundle\Domain\Purchasing\PurchaseLine;
 use Phil\CommerceLogisticsBundle\Domain\Stock\MovementKind;
+use Phil\CommerceLogisticsBundle\Domain\Stock\ReservationState;
 use Phil\CommerceLogisticsBundle\Domain\ValueObject\SaleCost;
 use Phil\CommerceLogisticsBundle\Domain\ValueObject\ValuedStock;
 use Phil\CommerceLogisticsBundle\Infrastructure\Doctrine\DoctrineLogisticsRepository;
@@ -125,12 +131,12 @@ abstract class ServerTestCase extends TestCase
 
     public function testStockPurchasesAndSerialsAreReadBack(): void
     {
-        $at = new DateTimeImmutable('2026-11-12 10:00:00');
+        $at = new DateTimeImmutable('2026-11-12 10:00:00 UTC');
         $this->repository->addLocation(Location::of('warehouse', 'Entrepôt', 10));
         $this->entityManager->flush();
         $stock = new Stock($this->repository, $this->repository, $this->repository);
         $purchasing = new Purchasing($this->repository, $this->repository, $stock);
-        $purchasing->order('PO-1', 'Dice Works', 'warehouse', ['1234' => 4, 'DICE' => 2], $at, new DateTimeImmutable('2026-11-20'));
+        $purchasing->order('PO-1', 'Dice Works', 'warehouse', ['1234' => 4, 'DICE' => 2], $at, new DateTimeImmutable('2026-11-20 UTC'));
 
         $stock->allowBackorders('DICE');
         $this->entityManager->flush();
@@ -150,9 +156,9 @@ abstract class ServerTestCase extends TestCase
 
     public function testConventionsDocumentsAndWavesAreFoundByTheirQueries(): void
     {
-        $fall = Convention::of('fall-con', 'Fall Con', new DateTimeImmutable('2026-12-20'), new DateTimeImmutable('2026-12-21'));
+        $fall = Convention::of('fall-con', 'Fall Con', new DateTimeImmutable('2026-12-20 UTC'), new DateTimeImmutable('2026-12-21 UTC'));
         $this->repository->addConvention($fall);
-        $this->repository->addConvention(Convention::of('spring-con', 'Spring Con', new DateTimeImmutable('2027-04-20'), new DateTimeImmutable('2027-04-20')));
+        $this->repository->addConvention(Convention::of('spring-con', 'Spring Con', new DateTimeImmutable('2027-04-20 UTC'), new DateTimeImmutable('2027-04-20 UTC')));
         $this->repository->addQuantity(ConventionQuantity::of($fall, 'SHIRT-M', 20));
         $this->repository->addQuantity(ConventionQuantity::of($fall, 'SHIRT-L', 0));
 
@@ -162,16 +168,16 @@ abstract class ServerTestCase extends TestCase
         $this->repository->addDocument(ShippingDocument::deliveryNote('DN-1', $shipment, new DateTimeImmutable()));
 
         $waves = new ShippingWaves($this->repository);
-        $waves->plan('later', 'Later', new DateTimeImmutable('2027-02-01'));
-        $waves->plan('sooner', 'Sooner', new DateTimeImmutable('2027-01-01'));
-        $waves->plan('gone', 'Gone', new DateTimeImmutable('2026-10-01'));
+        $waves->plan('later', 'Later', new DateTimeImmutable('2027-02-01 UTC'));
+        $waves->plan('sooner', 'Sooner', new DateTimeImmutable('2027-01-01 UTC'));
+        $waves->plan('gone', 'Gone', new DateTimeImmutable('2026-10-01 UTC'));
         $waves->release('gone', new DateTimeImmutable());
 
         $this->entityManager->flush();
         $this->entityManager->clear();
 
-        self::assertSame(['fall-con'], array_map(static fn (Convention $convention): string => $convention->code, $this->repository->conventionsMeeting(new DateTimeImmutable('2026-12-21 23:00'), new DateTimeImmutable('2027-04-19'))));
-        self::assertSame(['fall-con', 'spring-con'], array_map(static fn (Convention $convention): string => $convention->code, $this->repository->conventionsMeeting(new DateTimeImmutable('2026-12-01'), new DateTimeImmutable('2027-04-20'))));
+        self::assertSame(['fall-con'], array_map(static fn (Convention $convention): string => $convention->code, $this->repository->conventionsMeeting(new DateTimeImmutable('2026-12-21 23:00 UTC'), new DateTimeImmutable('2027-04-19 UTC'))));
+        self::assertSame(['fall-con', 'spring-con'], array_map(static fn (Convention $convention): string => $convention->code, $this->repository->conventionsMeeting(new DateTimeImmutable('2026-12-01 UTC'), new DateTimeImmutable('2027-04-20 UTC'))));
         self::assertSame(['SHIRT-L', 'SHIRT-M'], $this->repository->conventionSkus(['SHIRT-M', 'SHIRT-L', 'DICE']));
         self::assertSame(['PS-1', null], [$this->repository->findDocument(ShippingDocumentKind::PickingSlip, '2026-0001', null)?->number, $this->repository->findDocument(ShippingDocumentKind::PickingSlip, '2026-0001', null)?->shipment()]);
         self::assertSame(['DN-1', $shipment->id], [$this->repository->findDocument(ShippingDocumentKind::DeliveryNote, '2026-0001', $shipment->id)?->number, $this->repository->findDocument(ShippingDocumentKind::DeliveryNote, '2026-0001', $shipment->id)?->shipment()]);
@@ -183,7 +189,7 @@ abstract class ServerTestCase extends TestCase
 
     public function testTwoAdjustmentsOfOneLevelAtOnceBothCount(): void
     {
-        $at = new DateTimeImmutable('2026-11-21 10:00:00');
+        $at = new DateTimeImmutable('2026-11-21 10:00:00 UTC');
         $this->repository->addLocation(Location::of('warehouse', 'Entrepôt', 10));
         new Stock($this->repository, $this->repository)->receive('DICE', 'warehouse', 10, $at);
         $this->entityManager->flush();
@@ -216,9 +222,105 @@ abstract class ServerTestCase extends TestCase
         );
     }
 
+    /**
+     * Two returns of one order taken back at once, each to its own location: the levels differ, so their versions say
+     * nothing, and both would count the same units. The reservation's version refuses the second flush; retried, the
+     * return finds what is left to come back.
+     */
+    public function testTwoReturnsOfOneOrderAtOnceCannotCountTheSameUnits(): void
+    {
+        $at = new DateTimeImmutable('2026-11-21 10:00:00 UTC');
+        $this->repository->addLocation(Location::of('warehouse', 'Entrepôt', 10));
+        $this->repository->addLocation(Location::of('returns', 'Retours', 0));
+
+        $stock = new Stock($this->repository, $this->repository);
+        $stock->receive('DICE', 'warehouse', 3, $at);
+
+        $this->entityManager->flush();
+        $stock->reserve($this->order('2026-0001', ['DICE' => 3]), $at);
+        $this->entityManager->flush();
+        $stock->ship('2026-0001', $at);
+        $this->entityManager->flush();
+        $this->entityManager->clear();
+        // Held, then shipped: two versions.
+        self::assertSame([2], $this->entityManager->getConnection()->fetchFirstColumn('SELECT version FROM phil_commerce_logistics_reservation'));
+
+        $other = $this->newEntityManager();
+        $otherRepository = new DoctrineLogisticsRepository($other);
+        new Stock($this->repository, $this->repository)->returnFromCustomer('2026-0001', 'DICE', 'warehouse', 2, $at);
+        new Stock($otherRepository, $otherRepository)->returnFromCustomer('2026-0001', 'DICE', 'returns', 2, $at);
+        $this->entityManager->flush();
+
+        try {
+            $other->flush();
+            self::fail('Two returns made over the same copy of a reservation were both written.');
+        } catch (OptimisticLockException) {
+            $other->getConnection()->close();
+        }
+
+        $retry = $this->newEntityManager();
+        $retryRepository = new DoctrineLogisticsRepository($retry);
+
+        try {
+            new Stock($retryRepository, $retryRepository)->returnFromCustomer('2026-0001', 'DICE', 'returns', 2, $at);
+            self::fail('A retried return took back more than was left to come back.');
+        } catch (StockRefused $stockRefused) {
+            self::assertSame(StockRefused::overReturned('2026-0001', 'DICE', 2, 1)->getMessage(), $stockRefused->getMessage());
+        } finally {
+            $retry->getConnection()->close();
+        }
+
+        $this->entityManager->clear();
+
+        self::assertSame([2, 1], [$this->repository->reservationsOf('2026-0001')[0]->returned(), $this->repository->reservationsOf('2026-0001')[0]->returnable()]);
+        self::assertSame([2, 0], [$this->repository->level('DICE', 'warehouse')?->onHand(), $this->repository->level('DICE', 'returns')?->onHand() ?? 0]);
+        self::assertSame([3], $this->entityManager->getConnection()->fetchFirstColumn('SELECT version FROM phil_commerce_logistics_reservation'));
+    }
+
+    /**
+     * Two receipts of one purchase order at once, each of its own SKU: the levels differ, and the second would write the
+     * order's units received over the first's, which would then be received again. The order's version refuses the
+     * second flush; retried, both receipts count.
+     */
+    public function testTwoReceiptsOfOnePurchaseOrderAtOnceAreNotBothWritten(): void
+    {
+        $at = new DateTimeImmutable('2026-11-21 10:00:00 UTC');
+        $this->repository->addLocation(Location::of('warehouse', 'Entrepôt', 10));
+        $this->entityManager->flush();
+        new Purchasing($this->repository, $this->repository, new Stock($this->repository, $this->repository))->order('PO-1', 'Dice Works', 'warehouse', ['DICE' => 4, 'CUP' => 2], $at);
+        $this->entityManager->flush();
+        $this->entityManager->clear();
+        self::assertSame([1], $this->entityManager->getConnection()->fetchFirstColumn('SELECT version FROM phil_commerce_logistics_purchase_order'));
+
+        $other = $this->newEntityManager();
+        $otherRepository = new DoctrineLogisticsRepository($other);
+        new Purchasing($this->repository, $this->repository, new Stock($this->repository, $this->repository))->receive('PO-1', ['DICE' => 4], $at);
+        new Purchasing($otherRepository, $otherRepository, new Stock($otherRepository, $otherRepository))->receive('PO-1', ['CUP' => 2], $at);
+        $this->entityManager->flush();
+
+        try {
+            $other->flush();
+            self::fail('Two receipts made over the same copy of a purchase order were both written.');
+        } catch (OptimisticLockException) {
+            $other->getConnection()->close();
+        }
+
+        $retry = $this->newEntityManager();
+        $retryRepository = new DoctrineLogisticsRepository($retry);
+        new Purchasing($retryRepository, $retryRepository, new Stock($retryRepository, $retryRepository))->receive('PO-1', ['CUP' => 2], $at);
+        $retry->flush();
+        $retry->getConnection()->close();
+        $this->entityManager->clear();
+
+        $order = $this->repository->findPurchaseOrder('PO-1');
+        self::assertSame([4, 2, 0, 0], [$order?->received('DICE'), $order?->received('CUP'), $order?->outstanding('DICE'), $order?->outstanding('CUP')]);
+        self::assertSame([4, 2], [$this->repository->level('DICE', 'warehouse')?->onHand(), $this->repository->level('CUP', 'warehouse')?->onHand()]);
+        self::assertSame([3], $this->entityManager->getConnection()->fetchFirstColumn('SELECT version FROM phil_commerce_logistics_purchase_order'));
+    }
+
     public function testReturnsAndTheTermsOfPurchaseLinesAreReadBack(): void
     {
-        $at = new DateTimeImmutable('2026-11-21 10:00:00');
+        $at = new DateTimeImmutable('2026-11-21 10:00:00 UTC');
         $this->repository->addLocation(Location::of('warehouse', 'Entrepôt', 10));
         $this->entityManager->flush();
         $stock = new Stock($this->repository, $this->repository);
@@ -242,7 +344,7 @@ abstract class ServerTestCase extends TestCase
     public function testEachQueryFiltersAndSortsAsItSays(): void
     {
         $cad = Currency::of('CAD');
-        $at = new DateTimeImmutable('2026-11-21 10:00:00');
+        $at = new DateTimeImmutable('2026-11-21 10:00:00 UTC');
         $closed = Location::of('closed', 'Closed', 9);
         $closed->close();
 
@@ -298,11 +400,11 @@ abstract class ServerTestCase extends TestCase
         $this->repository->addPolicy(StockPolicy::of('BOOK'));
         $this->repository->addPolicy(StockPolicy::of('ZINE'));
 
-        $con = Convention::of('con', 'Con', new DateTimeImmutable('2026-12-20'), new DateTimeImmutable('2026-12-21'));
-        $other = Convention::of('other-con', 'Other', new DateTimeImmutable('2026-12-19'), new DateTimeImmutable('2026-12-20'));
+        $con = Convention::of('con', 'Con', new DateTimeImmutable('2026-12-20 UTC'), new DateTimeImmutable('2026-12-21 UTC'));
+        $other = Convention::of('other-con', 'Other', new DateTimeImmutable('2026-12-19 UTC'), new DateTimeImmutable('2026-12-20 UTC'));
         $this->repository->addConvention($other);
         $this->repository->addConvention($con);
-        $this->repository->addConvention(Convention::of('b-con', 'B', new DateTimeImmutable('2026-12-20'), new DateTimeImmutable('2026-12-20')));
+        $this->repository->addConvention(Convention::of('b-con', 'B', new DateTimeImmutable('2026-12-20 UTC'), new DateTimeImmutable('2026-12-20 UTC')));
         $this->repository->addQuantity(ConventionQuantity::of($con, 'SHIRT-M', 5));
         $this->repository->addQuantity(ConventionQuantity::of($con, 'SHIRT-L', 5));
         $this->repository->addQuantity(ConventionQuantity::of($other, 'SHIRT-M', 5));
@@ -338,9 +440,9 @@ abstract class ServerTestCase extends TestCase
         $this->repository->addSerial($diceSerial);
 
         $waves = new ShippingWaves($this->repository);
-        $waves->plan('b-wave', 'B', new DateTimeImmutable('2027-01-01'));
-        $waves->plan('a-wave', 'A', new DateTimeImmutable('2027-01-01'));
-        $waves->plan('early', 'Early', new DateTimeImmutable('2026-12-01'));
+        $waves->plan('b-wave', 'B', new DateTimeImmutable('2027-01-01 UTC'));
+        $waves->plan('a-wave', 'A', new DateTimeImmutable('2027-01-01 UTC'));
+        $waves->plan('early', 'Early', new DateTimeImmutable('2026-12-01 UTC'));
         $waves->assign('2026-0003', 'a-wave');
         $waves->assign('2026-0001', 'a-wave');
         $waves->assign('2026-0002', 'b-wave');
@@ -364,8 +466,8 @@ abstract class ServerTestCase extends TestCase
             $this->sorted(array_map(static fn (StockLevel $level): string => $level->sku, $this->repository->levelsOfSkus(['DICE', 'BOOK', 'CARD', 'NONE']))),
             $this->repository->levelsOfSkus([]),
         ]);
-        self::assertSame(['other-con', 'b-con', 'con'], array_map(static fn (Convention $convention): string => $convention->code, $this->repository->conventionsMeeting(new DateTimeImmutable('2026-12-20 23:00'), new DateTimeImmutable('2026-12-20 01:00'))));
-        self::assertSame(['con'], array_map(static fn (Convention $convention): string => $convention->code, $this->repository->conventionsMeeting(new DateTimeImmutable('2026-12-21 23:59'), new DateTimeImmutable('2026-12-21 00:00'))));
+        self::assertSame(['other-con', 'b-con', 'con'], array_map(static fn (Convention $convention): string => $convention->code, $this->repository->conventionsMeeting(new DateTimeImmutable('2026-12-20 23:00 UTC'), new DateTimeImmutable('2026-12-20 01:00 UTC'))));
+        self::assertSame(['con'], array_map(static fn (Convention $convention): string => $convention->code, $this->repository->conventionsMeeting(new DateTimeImmutable('2026-12-21 23:59 UTC'), new DateTimeImmutable('2026-12-21 00:00 UTC'))));
         self::assertSame(['SHIRT-L', 'SHIRT-M'], array_map(static fn (ConventionQuantity $quantity): string => $quantity->sku, $this->repository->quantitiesOf('con')));
         self::assertSame(['SHIRT-L', 'SHIRT-M'], $this->repository->conventionSkus(['SHIRT-M', 'SHIRT-L', 'NONE']));
         self::assertSame([], $this->repository->conventionSkus([]));
@@ -389,7 +491,7 @@ abstract class ServerTestCase extends TestCase
     public function testTheCostLayersAreReadWithWhatIsNotFlushedYet(): void
     {
         $cad = Currency::of('CAD');
-        $at = new DateTimeImmutable('2026-11-21 10:00:00');
+        $at = new DateTimeImmutable('2026-11-21 10:00:00 UTC');
         $shop = static fn (string $sku, string $location, string $reference, string $moment): CostLayer => CostLayer::shop($sku, $location, 1, Money::of(100, $cad), $at->modify($moment), $reference);
 
         $removed = $shop('DICE', 'warehouse', 'L3', '+3 hours');
@@ -427,7 +529,7 @@ abstract class ServerTestCase extends TestCase
     public function testTheCostJournalIsReadWithWhatIsNotFlushedYet(): void
     {
         $cad = Currency::of('CAD');
-        $at = new DateTimeImmutable('2026-11-21 10:00:00');
+        $at = new DateTimeImmutable('2026-11-21 10:00:00 UTC');
         $shop = static fn (string $sku, CostEntryKind $kind, int $units, int $uncosted, string $reference): CostEntry => CostEntry::shop($sku, 'warehouse', $kind, $units, $uncosted, Money::of(100 * $units, $cad), $reference, $at);
 
         // Sales of an order, the older key written after the newer one.
@@ -474,7 +576,7 @@ abstract class ServerTestCase extends TestCase
     public function testTheStockIsValuedWhereItHoldsUnitsOrValueAndNowhereElse(): void
     {
         $cad = Currency::of('CAD');
-        $at = new DateTimeImmutable('2026-11-21 10:00:00');
+        $at = new DateTimeImmutable('2026-11-21 10:00:00 UTC');
         $entries = [
             CostEntry::shop('ZINE', 'warehouse', CostEntryKind::Received, 3, 0, Money::zero($cad), 'R-1', $at),
             CostEntry::shop('MAP', 'warehouse', CostEntryKind::Received, 1, 0, Money::of(100, $cad), 'R-2', $at),
@@ -571,7 +673,7 @@ abstract class ServerTestCase extends TestCase
 
     public function testFirstInFirstOutLayersAreReadInTheOrderTheyCame(): void
     {
-        $at = new DateTimeImmutable('2026-11-21 10:00:00');
+        $at = new DateTimeImmutable('2026-11-21 10:00:00 UTC');
         $this->repository->addLocation(Location::of('warehouse', 'Entrepôt', 10));
         $this->entityManager->flush();
         [$stock] = $this->costed(CostingMethod::FirstInFirstOut);
@@ -603,11 +705,66 @@ abstract class ServerTestCase extends TestCase
         );
     }
 
+    /**
+     * VA02 and VA03: the rest of a line cancelled, its reservation partly given back, and a tracking number entered
+     * after the parcel left, each read back in a new unit of work.
+     */
+    public function testCancellationsPartReleasesAndLateTrackingAreReadBack(): void
+    {
+        $at = new DateTimeImmutable('2026-12-06 10:00:00 UTC');
+        $this->repository->addLocation(Location::of('warehouse', 'Entrepôt', 10));
+        $this->entityManager->flush();
+        $stock = new Stock($this->repository, $this->repository);
+        $authorization = new class implements ShipmentAuthorization {
+            #[Override]
+            public function authorizes(Order $order): bool
+            {
+                return true;
+            }
+        };
+        $shipments = new Shipments($stock, $this->repository, $authorization, cancellations: $this->repository);
+        $stock->receive('GAME', 'warehouse', 10, $at);
+        $this->entityManager->flush();
+        $cad = Money::of(1_000, Currency::of('CAD'));
+        $order = Order::open('2026-0042', Currency::of('CAD'));
+        $order->add(Sellable::of(SellableReference::of('product', 'GAME'), 'Jeu', $cad, 'goods'), 10, $cad);
+        $order->place($at);
+
+        $stock->reserve($order, $at);
+        $this->entityManager->flush();
+        $shipment = $shipments->ship($order, $at, ['product:GAME' => 6], 'Canada Post');
+        $this->entityManager->flush();
+
+        $shipments->cancelLeft($order, 'product:GAME', $at->modify('+2 days'), 3);
+        $shipments->cancelLeft($order, 'product:GAME', $at->modify('+1 day'), 1);
+        $shipments->track($shipment, '7023210039414640', $at->modify('+3 hours'));
+        $shipments->correctTracking($shipment, '7023210039414604', $at->modify('+4 hours'), 'staff-1', 'Chiffres inversés');
+
+        $this->entityManager->flush();
+        $this->entityManager->clear();
+
+        self::assertSame([[1, '2026-12-07 10:00:00'], [3, '2026-12-08 10:00:00']], array_map(static fn (LineCancellation $cancellation): array => [$cancellation->quantity, $cancellation->cancelledAt->format('Y-m-d H:i:s')], $this->repository->cancellationsOf('2026-0042')));
+        self::assertSame([], $this->repository->cancellationsOf('2026-0043'));
+        $reservation = $this->repository->reservationsOf('2026-0042')[0];
+        self::assertSame([6, 4, 0, ReservationState::Shipped], [$reservation->shipped(), $reservation->released(), $reservation->remaining(), $reservation->state()]);
+        self::assertSame([4, 0], [$this->repository->level('GAME', 'warehouse')?->onHand(), $this->repository->level('GAME', 'warehouse')?->reserved()]);
+        $tracked = $this->repository->shipmentsOf('2026-0042')[0];
+        self::assertSame(['7023210039414604', '2026-12-06 14:00:00', true], [$tracked->tracking, $tracked->trackedAt?->format('Y-m-d H:i:s'), $tracked->isTracked()]);
+        self::assertEquals([new TrackingCorrection('7023210039414640', '7023210039414604', new DateTimeImmutable('2026-12-06T14:00:00+00:00'), 'staff-1', 'Chiffres inversés')], $tracked->trackingCorrections());
+        self::assertSame(['product:GAME' => 0], $shipments->left($order));
+    }
+
     public function testADatabaseOfTheFirstVersionGainsItsNewColumnsAndKeepsItsRows(): void
     {
         $connection = $this->entityManager->getConnection();
         $connection->executeStatement('ALTER TABLE phil_commerce_logistics_reservation DROP COLUMN returned');
+        $connection->executeStatement('ALTER TABLE phil_commerce_logistics_reservation DROP COLUMN released');
+        $connection->executeStatement('ALTER TABLE phil_commerce_logistics_shipment DROP COLUMN tracked_at');
+        $connection->executeStatement('ALTER TABLE phil_commerce_logistics_shipment DROP COLUMN tracking_corrections');
+        $connection->executeStatement('DROP TABLE phil_commerce_logistics_line_cancellation');
+        $connection->executeStatement('ALTER TABLE phil_commerce_logistics_reservation DROP COLUMN version');
         $connection->executeStatement('ALTER TABLE phil_commerce_logistics_purchase_order DROP COLUMN line_terms');
+        $connection->executeStatement('ALTER TABLE phil_commerce_logistics_purchase_order DROP COLUMN version');
         $connection->executeStatement('ALTER TABLE phil_commerce_logistics_stock_movement DROP COLUMN reason');
         $connection->executeStatement('DROP TABLE phil_commerce_logistics_cost_layer');
         $connection->executeStatement('DROP TABLE phil_commerce_logistics_cost_entry');
@@ -638,9 +795,9 @@ abstract class ServerTestCase extends TestCase
         }
 
         sort($created);
-        self::assertSame(['phil_commerce_logistics_cost_entry', 'phil_commerce_logistics_cost_layer'], $created);
+        self::assertSame(['phil_commerce_logistics_cost_entry', 'phil_commerce_logistics_cost_layer', 'phil_commerce_logistics_line_cancellation'], $created);
         self::assertSame(
-            ['phil_commerce_logistics_purchase_order' => [['line_terms'], 0, 0, 0, 0], 'phil_commerce_logistics_reservation' => [['returned'], 0, 0, 0, 0], 'phil_commerce_logistics_stock_movement' => [['reason'], 0, 0, 0, 0]],
+            ['phil_commerce_logistics_purchase_order' => [['line_terms', 'version'], 0, 0, 0, 0], 'phil_commerce_logistics_reservation' => [['returned', 'released', 'version'], 0, 0, 0, 0], 'phil_commerce_logistics_shipment' => [['tracking_corrections', 'tracked_at'], 0, 0, 0, 0], 'phil_commerce_logistics_stock_movement' => [['reason'], 0, 0, 0, 0]],
             $this->alterations($diffs),
         );
 
@@ -652,15 +809,20 @@ abstract class ServerTestCase extends TestCase
 
         $reservation = $this->repository->reservationsOf('2026-0001')[0] ?? null;
         self::assertInstanceOf(Reservation::class, $reservation);
-        self::assertSame([3, 0, 3], [$reservation->shipped(), $reservation->returned(), $reservation->returnable()]);
+        self::assertSame([3, 0, 3, 0, 0], [$reservation->shipped(), $reservation->returned(), $reservation->returnable(), $reservation->released(), $reservation->remaining()]);
         $line = $this->repository->findPurchaseOrder('PO-1')?->line('DICE');
         self::assertSame([4, null, null], [$line?->units, $line?->unitCost, $line?->owner]);
 
-        new Stock($this->repository, $this->repository)->returnFromCustomer('2026-0001', 'DICE', 'warehouse', 2, new DateTimeImmutable('2026-11-21 10:00:00'));
+        new Stock($this->repository, $this->repository)->returnFromCustomer('2026-0001', 'DICE', 'warehouse', 2, new DateTimeImmutable('2026-11-21 10:00:00 UTC'));
         $this->entityManager->flush();
         $this->entityManager->clear();
 
         self::assertSame([2, 2], [$this->repository->reservationsOf('2026-0001')[0]->returned(), $this->repository->level('DICE', 'warehouse')?->onHand()]);
+        // The rows there take version 1, and count from it.
+        self::assertSame([[2], [1]], [
+            $connection->fetchFirstColumn('SELECT version FROM phil_commerce_logistics_reservation'),
+            $connection->fetchFirstColumn('SELECT version FROM phil_commerce_logistics_purchase_order'),
+        ]);
     }
 
     /**
@@ -714,7 +876,7 @@ abstract class ServerTestCase extends TestCase
             $order->add(Sellable::of(SellableReference::of('product', $sku), $sku, $price, 'goods'), $quantity, $price);
         }
 
-        $order->place(new DateTimeImmutable('2026-11-21 10:00:00'));
+        $order->place(new DateTimeImmutable('2026-11-21 10:00:00 UTC'));
 
         return $order;
     }

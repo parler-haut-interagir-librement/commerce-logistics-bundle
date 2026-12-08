@@ -30,9 +30,11 @@ use Phil\CommerceLogisticsBundle\Application\ShippingLabels;
 use Phil\CommerceLogisticsBundle\Application\ShippingProcessor;
 use Phil\CommerceLogisticsBundle\Application\ShippingWaves;
 use Phil\CommerceLogisticsBundle\Application\Stock;
+use Phil\CommerceLogisticsBundle\Domain\Contract\LineCancellationRepository;
 use Phil\CommerceLogisticsBundle\Domain\Delivery\DeliveryKind;
 use Phil\CommerceLogisticsBundle\Domain\Model\Convention;
 use Phil\CommerceLogisticsBundle\Domain\Model\DeliveryMethod;
+use Phil\CommerceLogisticsBundle\Domain\Model\LineCancellation;
 use Phil\CommerceLogisticsBundle\Domain\Model\Location;
 use Phil\CommerceLogisticsBundle\Domain\Model\PrintJob;
 use Phil\CommerceLogisticsBundle\Domain\Model\PurchaseOrder;
@@ -197,7 +199,7 @@ final class LogisticsFlowTest extends KernelTestCase
     {
         $entityManager = $this->service('doctrine.orm.entity_manager', EntityManagerInterface::class);
         $cad = Currency::of('CAD');
-        $at = new DateTimeImmutable('2026-11-11 12:00');
+        $at = new DateTimeImmutable('2026-11-11 12:00 UTC');
         $first = Shipment::of('ORDER-9', ['product:A' => 1], $at, 'canada_post', '1234567890123456');
         $second = Shipment::of('ORDER-9', ['product:B' => 1], $at->modify('+1 hour'));
         $shipments = $this->service(ShipmentRepository::class, ShipmentRepository::class);
@@ -221,6 +223,33 @@ final class LogisticsFlowTest extends KernelTestCase
         $order->replaceAdjustments(AdjustmentType::Shipping, [Adjustment::of(AdjustmentType::Shipping, 'Regular', Money::of(1_500, $cad))]);
         self::assertSame(-666, $labels->margin($order)->margin()->minorUnits);
         self::assertInstanceOf(Shipments::class, $this->service(Shipments::class, Shipments::class));
+    }
+
+    /**
+     * The shipments of the container keep their cancellations in Doctrine: the rest of a line, cancelled, gives its
+     * reservation back.
+     */
+    public function testTheRestOfALineIsCancelledThroughTheContainer(): void
+    {
+        $stock = $this->service(Stock::class, Stock::class);
+        $at = new DateTimeImmutable('2026-12-06T10:00:00+00:00');
+        $stock->receive('DICE', 'warehouse', 4, $at);
+        $this->entityManager()->flush();
+        $order = Order::open('2026-0002', Currency::of('CAD'));
+        $price = Money::of(1_000, Currency::of('CAD'));
+        $order->add(Sellable::of(SellableReference::of('product', 'DICE'), 'Dice', $price, 'goods'), 4, $price);
+        $order->place($at);
+
+        $stock->reserve($order, $at);
+        $this->entityManager()->flush();
+
+        $this->service(Shipments::class, Shipments::class)->cancelLeft($order, 'product:DICE', $at, 3);
+        $this->entityManager()->flush();
+        $this->entityManager()->clear();
+
+        self::assertSame([3], array_map(static fn (LineCancellation $cancellation): int => $cancellation->quantity, $this->service(LineCancellationRepository::class, LineCancellationRepository::class)->cancellationsOf('2026-0002')));
+        self::assertSame(3, $stock->available('DICE'));
+        self::assertSame(['product:DICE' => 1], $this->service(Shipments::class, Shipments::class)->left($order));
     }
 
     /**
@@ -252,14 +281,14 @@ final class LogisticsFlowTest extends KernelTestCase
         $purchasing->receive('PO-1', ['DICE' => 3, 'CONSOLE' => 1], $at);
 
         $stock->allowBackorders('DICE');
-        $conventions->schedule('fall-con', 'Fall Con', new DateTimeImmutable('2026-12-20'), new DateTimeImmutable('2026-12-21'));
-        $conventions->schedule('spring-con', 'Spring Con', new DateTimeImmutable('2027-04-20'), new DateTimeImmutable('2027-04-21'));
+        $conventions->schedule('fall-con', 'Fall Con', new DateTimeImmutable('2026-12-20 UTC'), new DateTimeImmutable('2026-12-21 UTC'));
+        $conventions->schedule('spring-con', 'Spring Con', new DateTimeImmutable('2027-04-20 UTC'), new DateTimeImmutable('2027-04-21 UTC'));
         $conventions->enter('fall-con', 'SHIRT-M', 20);
         $this->entityManager()->flush();
         $this->service(SerialNumbers::class, SerialNumbers::class)->register('CONSOLE', 'warehouse', ['SN-1'], $at);
         $waves = $this->service(ShippingWaves::class, ShippingWaves::class);
-        $waves->plan('december', 'December run', new DateTimeImmutable('2026-12-10'));
-        $waves->plan('released', 'Already gone', new DateTimeImmutable('2026-11-10'));
+        $waves->plan('december', 'December run', new DateTimeImmutable('2026-12-10 UTC'));
+        $waves->plan('released', 'Already gone', new DateTimeImmutable('2026-11-10 UTC'));
         $waves->release('released', $at);
         $waves->assign('2026-0001', 'december');
         $this->entityManager()->flush();
@@ -282,7 +311,7 @@ final class LogisticsFlowTest extends KernelTestCase
         self::assertSame(['DICE'], array_map(static fn (StockPolicy $policy): string => $policy->sku, $this->service(StockPolicyRepository::class, StockPolicyRepository::class)->policiesOf(['DICE', 'MAP'])));
         $conventionRepository = $this->service(ConventionRepository::class, ConventionRepository::class);
         self::assertSame(['fall-con'], array_map(static fn (Convention $convention): string => $convention->code, $conventionRepository->conventionsMeeting($at, $at->modify('+30 days'))));
-        self::assertSame([], $conventionRepository->conventionsMeeting(new DateTimeImmutable('2026-12-22'), new DateTimeImmutable('2027-04-19')));
+        self::assertSame([], $conventionRepository->conventionsMeeting(new DateTimeImmutable('2026-12-22 UTC'), new DateTimeImmutable('2027-04-19 UTC')));
         self::assertSame(['SHIRT-M'], $conventionRepository->conventionSkus(['DICE', 'SHIRT-M']));
         self::assertSame([], $conventionRepository->conventionSkus([]));
         self::assertSame([['SHIRT-M', 1]], array_map(static fn (PrintJob $job): array => [$job->sku, $job->quantity], $conventionRepository->printJobsOf('2026-0001')));

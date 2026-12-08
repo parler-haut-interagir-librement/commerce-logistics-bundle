@@ -1,8 +1,90 @@
 # Changelog
 
+[Français](CHANGELOG.fr.md)
+
 All notable changes to `phil/commerce-logistics-bundle` will be documented in this file.
 
 Updates should follow the [Keep a CHANGELOG](https://keepachangelog.com/) principles.
+
+## 0.4.0-alpha - 2026-12-08
+
+A change of schema in alpha, a minor bump: the tables of reservations and purchase orders each gain a `version`
+column, 1 for the rows already there; reservations gain a `released` column, 0 for the rows already there, shipments a
+nullable `tracked_at` and a nullable `tracking_corrections`, and the cancelled rest of order lines a table of its own. The migration on MySQL, which
+`doctrine:migrations:diff` writes:
+
+```sql
+ALTER TABLE phil_commerce_logistics_reservation ADD version INT DEFAULT 1 NOT NULL;
+ALTER TABLE phil_commerce_logistics_purchase_order ADD version INT DEFAULT 1 NOT NULL;
+ALTER TABLE phil_commerce_logistics_reservation ADD released INT DEFAULT 0 NOT NULL;
+ALTER TABLE phil_commerce_logistics_shipment ADD tracked_at DATETIME DEFAULT NULL;
+ALTER TABLE phil_commerce_logistics_shipment ADD tracking_corrections JSON DEFAULT NULL;
+CREATE TABLE phil_commerce_logistics_line_cancellation (id CHAR(36) NOT NULL, order_number VARCHAR(64) NOT NULL, line VARCHAR(255) NOT NULL, quantity INT NOT NULL, cancelled_at DATETIME NOT NULL, INDEX IDX_F7036E1C551F0F81 (order_number), PRIMARY KEY (id));
+```
+
+A shipment tracked before this version keeps an empty `tracked_at`; a reservation released before it keeps 0 in
+`released`, which only a held reservation reads.
+
+### Added
+
+- The days of a convention are documented as calendar days, read back from the `date` columns in the default time
+  zone of PHP; the tests give their instants in UTC.
+- `Application\Contract\LineShipping`, tagged `phil_commerce_logistics.line_shipping` by autoconfiguration, says
+  whether an order line leaves in a parcel; `EveryLineShipping` ships a line unless one of them says no, and every line
+  ships without any. `FulfilmentState::NotRequired` is the state of an order whose lines none ship.
+  `StockRefused::notShipping()` refuses to ship such a line.
+- `Shipments::cancelLeft()` cancels the rest of an order line — every unit left, or some — after a first parcel or
+  before any (VA02): a `Domain\Model\LineCancellation` keeps the units, order and moment, stored by the new port
+  `Domain\Contract\LineCancellationRepository`, which `DoctrineLogisticsRepository` implements; the line's
+  reservations give the units back, newest first, through `Stock::releasePart()` and `Reservation::releasePart()`,
+  each in a `released` movement. `Shipments::progress()` gives each line that ships as a
+  `Domain\Delivery\LineProgress` — ordered, shipped, cancelled, left —, and `left()` and `state()` count the
+  cancelled units: an order whose every unit left or was cancelled is shipped, or `NotRequired` when nothing of it
+  left. `StockRefused::overCancelled()` and `cancellationsNotKept()` say why a cancellation is refused.
+- `Shipments::track()` and `Shipment::track()` enter, once, the tracking number of a parcel that left without one —
+  dropped off at the post office counter (VA03) —, keep when in `Shipment::$trackedAt`, and dispatch the new event
+  `Domain\Event\ShipmentTracked`; `Shipment::isTracked()` says whether the customer has a tracking link yet.
+- `Shipments::correctTracking()` and `Shipment::correctTracking()` replace a wrong tracking number — a digit mistyped
+  from the counter's receipt —, never silently: the shipment keeps each correction, oldest first, as a
+  `Domain\Delivery\TrackingCorrection` — the number replaced, the right one, when, who and why —, which
+  `Shipment::trackingCorrections()` gives, and the new event `Domain\Event\ShipmentTrackingCorrected` sends the
+  customer the right link. A number not yet entered, or the same one, is refused.
+- `Application\Contract\DeliveryEligibility`, tagged `phil_commerce_logistics.delivery_eligibility` by
+  autoconfiguration, says whether an order line rules a delivery method out (VA05). `DeliveryOptions::for()` offers a
+  method only when no line that ships rules it out, through `AnyDeliveryEligibility`, and
+  `DeliveryOptions::exclusions()` lists the methods withdrawn, each a `Domain\Delivery\DeliveryExclusion` with the
+  lines that exclude it, for the cart to name the item; the method comes back once the item leaves the order.
+
+### Changed
+
+- `Shipment::$tracking` is no longer `readonly`, only privately set: `track()` fills it once, `correctTracking()`
+  replaces it. `DeliveryOptions` takes a
+  `DeliveryEligibility` and a `LineShipping`, and `Shipments` a `LineCancellationRepository`, each optional.
+- `FulfilmentState` gains the case `NotRequired`: a `match` over its cases without a default arm needs one more.
+- `Reservation` and `PurchaseOrder` carry a Doctrine version column, as `StockLevel` does: a flush that changes one over
+  a copy another request changed since it was read throws Doctrine's `OptimisticLockException`, and the caller retries
+  that unit of work in a new entity manager.
+- Requires `phil/url` 0.1.6-alpha, released beside this version; earlier versions are no longer accepted.
+
+### Fixed
+
+- The state of an order no longer counts the lines that do not ship: an order of two games, a workshop and the
+  delivery stayed partial once both games had left, never shipped, and a workshop alone stayed unshipped. `Shipments::state()`, `left()` and
+  `ship()` read only the lines every `LineShipping` says ship; the catalogue's says no for a digital product or a
+  service.
+
+### Security
+
+- Two returns of one order taken back at once, each to its own location, no longer both count the same units: the
+  levels differ, so their versions let both through, and the units came back twice, stock that was never there. The
+  reservation's version refuses the second.
+- Two receipts of one purchase order at once, each of its own SKU, no longer write over one another: the second wrote
+  the units received over the first's, which were then expected and received again. The order's version refuses the
+  second.
+- `Stock::shipPart()` refuses a quantity below one with `StockRefused::quantity()`, before any lookup, as
+  `returnFromCustomer()` does; it answered a part of zero or less as if that many units had left.
+- Requires `phil/commerce-bundle` 0.5.5-alpha, whose payment webhook refuses a body declared too long before reading it,
+  and whose messages no longer copy a client address; earlier versions are no longer accepted.
 
 ## 0.3.2-alpha - 2026-12-01
 

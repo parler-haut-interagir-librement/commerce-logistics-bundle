@@ -7,8 +7,11 @@ namespace Phil\CommerceLogisticsBundle;
 use LogicException;
 use Override;
 use Phil\CommerceBundle\Application\TaxOrderProcessor;
+use Phil\CommerceLogisticsBundle\Application\AnyDeliveryEligibility;
 use Phil\CommerceLogisticsBundle\Application\AnyShipmentAuthorization;
+use Phil\CommerceLogisticsBundle\Application\Contract\DeliveryEligibility;
 use Phil\CommerceLogisticsBundle\Application\Contract\InventoryValuation;
+use Phil\CommerceLogisticsBundle\Application\Contract\LineShipping;
 use Phil\CommerceLogisticsBundle\Application\Contract\ShipmentAuthorization;
 use Phil\CommerceLogisticsBundle\Application\Contract\ShipmentForcing;
 use Phil\CommerceLogisticsBundle\Application\Contract\StockOwnership;
@@ -17,6 +20,7 @@ use Phil\CommerceLogisticsBundle\Application\Costing;
 use Phil\CommerceLogisticsBundle\Application\DeferredStock;
 use Phil\CommerceLogisticsBundle\Application\DeliveryOptions;
 use Phil\CommerceLogisticsBundle\Application\DenyShipmentForcing;
+use Phil\CommerceLogisticsBundle\Application\EveryLineShipping;
 use Phil\CommerceLogisticsBundle\Application\InventoryValue;
 use Phil\CommerceLogisticsBundle\Application\LogisticsDocumentTypes;
 use Phil\CommerceLogisticsBundle\Application\PaidShipmentAuthorization;
@@ -70,6 +74,12 @@ final class PhilCommerceLogisticsBundle extends AbstractBundle
 
     /** The authorizations `Shipments::ship()` asks; one that says yes lets the order leave. */
     public const string SHIPMENT_AUTHORIZATION_TAG = 'phil_commerce_logistics.shipment_authorization';
+
+    /** What says whether a line leaves in a parcel; a line ships unless one of them says no. */
+    public const string LINE_SHIPPING_TAG = 'phil_commerce_logistics.line_shipping';
+
+    /** What says whether an order line rules a delivery method out; a method is offered unless one of them says so. */
+    public const string DELIVERY_ELIGIBILITY_TAG = 'phil_commerce_logistics.delivery_eligibility';
 
     /** The core's tags, by their values: a module names them without reading the core's bundle class. */
     private const string DOCUMENT_TYPES_TAG = 'phil_commerce.document_types';
@@ -179,6 +189,8 @@ final class PhilCommerceLogisticsBundle extends AbstractBundle
         $builder->registerForAutoconfiguration(CarrierGateway::class)->addTag(self::CARRIER_TAG);
         $builder->registerForAutoconfiguration(PrintOnDemand::class)->addTag(self::PRINT_ON_DEMAND_TAG);
         $builder->registerForAutoconfiguration(ShipmentAuthorization::class)->addTag(self::SHIPMENT_AUTHORIZATION_TAG);
+        $builder->registerForAutoconfiguration(LineShipping::class)->addTag(self::LINE_SHIPPING_TAG);
+        $builder->registerForAutoconfiguration(DeliveryEligibility::class)->addTag(self::DELIVERY_ELIGIBILITY_TAG);
         $this->loadCarriers($config, $container);
 
         /** @var array{delivery_note_prefix: string, picking_slip_prefix: string, digits: int} $documents */
@@ -193,7 +205,12 @@ final class PhilCommerceLogisticsBundle extends AbstractBundle
             return;
         }
 
-        $services->set(DeliveryOptions::class)->autowire()->public();
+        // A method serving the order is offered unless a module's DeliveryEligibility rules it out for one of the lines
+        // that ship.
+        $services->set(DeliveryOptions::class)->autowire()
+            ->arg('$eligibility', inline_service(AnyDeliveryEligibility::class)->args([tagged_iterator(self::DELIVERY_ELIGIBILITY_TAG)]))
+            ->arg('$lineShipping', inline_service(EveryLineShipping::class)->args([tagged_iterator(self::LINE_SHIPPING_TAG)]))
+            ->public();
         // An order processor after the promotions, whose discounts reach the free-delivery threshold, and before the
         // core's taxes. The catalogue's processor is named by its class, without depending on the catalogue: the
         // constraint is ignored when the catalogue is not installed.
@@ -215,13 +232,15 @@ final class PhilCommerceLogisticsBundle extends AbstractBundle
             ->arg('$costing', service(Costing::class)->nullOnInvalid())
             ->public();
         // An order leaves once its payments cover it, or once one of the application's authorizations says so; nobody
-        // forces a shipment until the application aliases its own ShipmentForcing. A forced shipment is announced.
+        // forces a shipment until the application aliases its own ShipmentForcing. A forced shipment is announced. A
+        // line ships unless a module's LineShipping — the catalogue's, for its digital products and services — says no.
         $services->set(PaidShipmentAuthorization::class)->autowire()->tag(self::SHIPMENT_AUTHORIZATION_TAG);
         $services->set(DenyShipmentForcing::class);
         $services->alias(ShipmentForcing::class, DenyShipmentForcing::class);
         $services->set(Shipments::class)->autowire()
             ->arg('$authorization', inline_service(AnyShipmentAuthorization::class)->args([tagged_iterator(self::SHIPMENT_AUTHORIZATION_TAG)]))
             ->arg('$dispatcher', service('event_dispatcher')->nullOnInvalid())
+            ->arg('$lineShipping', inline_service(EveryLineShipping::class)->args([tagged_iterator(self::LINE_SHIPPING_TAG)]))
             ->public();
         $services->set(Purchasing::class)->autowire()->arg('$costing', service(Costing::class)->nullOnInvalid())->public();
         $services->set(SerialNumbers::class)->autowire()->public();

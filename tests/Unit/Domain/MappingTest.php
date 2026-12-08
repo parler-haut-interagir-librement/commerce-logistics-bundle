@@ -17,6 +17,7 @@ use Phil\CommerceLogisticsBundle\Domain\Model\ConventionQuantity;
 use Phil\CommerceLogisticsBundle\Domain\Model\CostEntry;
 use Phil\CommerceLogisticsBundle\Domain\Model\CostLayer;
 use Phil\CommerceLogisticsBundle\Domain\Model\DeliveryMethod;
+use Phil\CommerceLogisticsBundle\Domain\Model\LineCancellation;
 use Phil\CommerceLogisticsBundle\Domain\Model\Location;
 use Phil\CommerceLogisticsBundle\Domain\Model\PrintJob;
 use Phil\CommerceLogisticsBundle\Domain\Model\PurchaseOrder;
@@ -47,6 +48,7 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(StockMovement::class)]
 #[CoversClass(Reservation::class)]
 #[CoversClass(Shipment::class)]
+#[CoversClass(LineCancellation::class)]
 #[CoversClass(ShippingCost::class)]
 #[CoversClass(DeliveryMethod::class)]
 #[CoversClass(StockPolicy::class)]
@@ -99,6 +101,8 @@ final class MappingTest extends TestCase
             'state' => ['state', 'string', 16, false, null],
             'shipped' => ['shipped', 'integer', null, false, null],
             'returned' => ['returned', 'integer', null, false, null],
+            'released' => ['released', 'integer', null, false, null],
+            'version' => ['version', 'integer', null, false, null],
             'id' => ['id', 'string', 36, false, true],
             'orderNumber' => ['order_number', 'string', 64, false, null],
             'sku' => ['sku', 'string', 64, false, null],
@@ -107,6 +111,9 @@ final class MappingTest extends TestCase
         ]], $this->table(Reservation::class));
         self::assertSame([['columns' => ['order_number']]], $this->indexes(Reservation::class));
         self::assertSame(['default' => 0], $this->metadata(Reservation::class)->fieldMappings['returned']->options);
+        self::assertSame(['default' => 0], $this->metadata(Reservation::class)->fieldMappings['released']->options);
+        self::assertSame('version', $this->metadata(Reservation::class)->versionField);
+        self::assertSame(['default' => 1], $this->metadata(Reservation::class)->fieldMappings['version']->options);
         self::assertSame(ReservationState::class, $this->metadata(Reservation::class)->fieldMappings['state']->enumType);
 
         self::assertSame(['phil_commerce_logistics_delivery_method', ['code'], [
@@ -152,6 +159,7 @@ final class MappingTest extends TestCase
     public function testTheShipments(): void
     {
         self::assertSame(['phil_commerce_logistics_shipment', ['id'], [
+            'trackingCorrections' => ['tracking_corrections', 'json', null, true, null],
             'id' => ['id', 'string', 36, false, true],
             'orderNumber' => ['order_number', 'string', 64, false, null],
             'lines' => ['line_items', 'json', null, false, null],
@@ -160,6 +168,7 @@ final class MappingTest extends TestCase
             'tracking' => ['tracking', 'string', 128, true, null],
             'forcedBy' => ['forced_by', 'string', 255, true, null],
             'forceReason' => ['force_reason', 'string', 255, true, null],
+            'trackedAt' => ['tracked_at', 'datetime_immutable', null, true, null],
         ]], $this->table(Shipment::class));
         self::assertSame([['columns' => ['order_number']]], $this->indexes(Shipment::class));
 
@@ -172,6 +181,21 @@ final class MappingTest extends TestCase
         $forced = Shipment::forced('1', ['product:A' => 1], new DateTimeImmutable(), str_repeat('a', 255), str_repeat('é', 255));
         self::assertSame($this->metadata(Shipment::class)->fieldMappings['forcedBy']->length, \strlen((string) $forced->forcedBy));
         self::assertSame($this->metadata(Shipment::class)->fieldMappings['forceReason']->length, mb_strlen((string) $forced->forceReason));
+
+        self::assertSame(['phil_commerce_logistics_line_cancellation', ['id'], [
+            'id' => ['id', 'string', 36, false, true],
+            'orderNumber' => ['order_number', 'string', 64, false, null],
+            'line' => ['line', 'string', 255, false, null],
+            'quantity' => ['quantity', 'integer', null, false, null],
+            'cancelledAt' => ['cancelled_at', 'datetime_immutable', null, false, null],
+        ]], $this->table(LineCancellation::class));
+        self::assertSame([['columns' => ['order_number']]], $this->indexes(LineCancellation::class));
+
+        // The longest line a sellable reference gives: a 32-character type, its fingerprint and a 128-character id.
+        $cancellation = LineCancellation::of(str_repeat('o', 64), 'g'.str_repeat('a', 31).'.0123456789abcdef:'.str_repeat('i', 128), 1, new DateTimeImmutable());
+        self::assertSame($this->metadata(LineCancellation::class)->fieldMappings['id']->length, \strlen($cancellation->id));
+        self::assertSame($this->metadata(LineCancellation::class)->fieldMappings['orderNumber']->length, \strlen($cancellation->orderNumber));
+        self::assertLessThanOrEqual($this->metadata(LineCancellation::class)->fieldMappings['line']->length, \strlen($cancellation->line));
     }
 
     public function testTheCostsOfShipments(): void
@@ -229,6 +253,7 @@ final class MappingTest extends TestCase
             'state' => ['state', 'string', 16, false, null],
             'received' => ['received', 'json', null, false, null],
             'lineTerms' => ['line_terms', 'json', null, true, null],
+            'version' => ['version', 'integer', null, false, null],
             'number' => ['number', 'string', 64, false, null],
             'supplier' => ['supplier', 'string', 255, false, null],
             'location' => ['location', 'string', 64, false, null],
@@ -237,9 +262,11 @@ final class MappingTest extends TestCase
             'expectedOn' => ['expected_on', 'date_immutable', null, true, null],
         ]], $this->table(PurchaseOrder::class));
         self::assertSame([['columns' => ['state']]], $this->indexes(PurchaseOrder::class));
+        self::assertSame('version', $this->metadata(PurchaseOrder::class)->versionField);
+        self::assertSame(['default' => 1], $this->metadata(PurchaseOrder::class)->fieldMappings['version']->options);
         self::assertSame(PurchaseState::class, $this->metadata(PurchaseOrder::class)->fieldMappings['state']->enumType);
 
-        $convention = Convention::of(str_repeat('c', 64), str_repeat('n', 255), new DateTimeImmutable('2026-12-20'), new DateTimeImmutable('2026-12-21'));
+        $convention = Convention::of(str_repeat('c', 64), str_repeat('n', 255), new DateTimeImmutable('2026-12-20 UTC'), new DateTimeImmutable('2026-12-21 UTC'));
         $quantity = ConventionQuantity::of($convention, str_repeat('S', 64), 1);
         $job = PrintJob::of(str_repeat('o', 64), str_repeat('S', 64), 1, new DateTimeImmutable());
         $purchase = PurchaseOrder::of(str_repeat('p', 64), str_repeat('s', 255), Location::of(str_repeat('l', 64), 'L'), ['A' => 1], new DateTimeImmutable());

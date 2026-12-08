@@ -17,6 +17,80 @@ $shipments->ship($order, $clock->now());   // everything left
 - Shipping more of a SKU than its reservations still hold is refused; releasing the order afterwards gives back only
   what is still held.
 
+## Lines that do not ship
+
+A workshop, a download or a gift card sent by e-mail never leaves in a parcel. `Shipments` asks the `LineShipping`
+services, tagged `phil_commerce_logistics.line_shipping`, about each line, and a line ships unless one of them says
+no; with none, every line ships.
+
+- **Neither shipped nor counted**: a line that does not ship is not in `left()`, shipping it is refused with
+  `StockRefused`, and `state()` reads only the lines that ship. An order of two games and a workshop is partial once
+  one game left and shipped once both did.
+- **`FulfilmentState::NotRequired`** is the state of an order whose lines none ship: the workshop alone needs no
+  shipment.
+- **The catalogue says it for its products**: with `phil/commerce-catalog-bundle` registered, a digital product or a
+  service does not ship. Another module, or the application, adds its own by implementing the port
+  ([extension-points.md](extension-points.md#lineshipping)).
+
+## Cancelling the rest of a line
+
+A club orders ten games, receives six, and gives up on the four still to come. `cancelLeft()` keeps the units that will
+no longer leave, gives their reservations back, and leaves what was ordered and what left as they were: support still
+finds the first request and the first parcel.
+
+```php
+$shipments->cancelLeft($order, 'product:GAME', $clock->now());       // the four left; or a quantity: 2
+$progress = $shipments->progress($order)['product:GAME'];
+// $progress->ordered 10 · $progress->shipped 6 · $progress->cancelled 4 · $progress->left 0
+$shipments->state($order);    // FulfilmentState::Shipped
+```
+
+- **Within what is left**: only a placed order's line that ships is cancelled, one unit or more and never more than is
+  left to deliver; anything else is refused with `StockRefused`.
+- **The stock comes back**: a `product` line's reservations give their units back, newest first, each in a `released`
+  movement of the journal; the oldest — the ones a partial shipment takes from — keep theirs. A reservation with
+  nothing left held is shipped if some of it left, released otherwise. The next picking slip no longer lists the
+  cancelled units, and a backorder cancelled no longer waits for goods.
+- **The state follows**: `left()` and `state()` count the cancelled units as gone. An order whose every unit left or
+  was cancelled is shipped, or needs no shipment (`NotRequired`) when nothing of it left.
+- **A journal of their own**: each cancellation is a `LineCancellation` — order, line, units, moment — kept by the
+  `LineCancellationRepository`; without one, `cancelLeft()` is refused and nothing is counted cancelled.
+
+## A tracking number after the drop-off
+
+A parcel dropped off at the post office counter leaves before its number exists: it ships without one, and the number
+on the counter's receipt is entered afterwards.
+
+```php
+$shipment = $shipments->ship($order, $clock->now(), carrier: 'Canada Post');   // no number yet
+$shipment->isTracked();     // false: no tracking link to show
+$shipments->track($shipment, '7023210039414604', $clock->now());
+$shipment->trackedAt;       // when the number was entered
+```
+
+- **Once**: a number already entered is never replaced, and is checked as at shipping, 1 to 128 visible ASCII
+  characters. An internal reference is not a tracking number: until `isTracked()`, the customer sees no link.
+- **Announced**: `track()` dispatches `ShipmentTracked` — the shipment and the order — on the event dispatcher, for
+  the listener that sends the customer the link.
+- A shipment that leaves with its number is tracked when it leaves: its `trackedAt` is its `shippedAt`.
+
+### A wrong number corrected
+
+A number mistyped from the receipt, or the label of another parcel, is replaced by `correctTracking()`, with who
+replaces it and why:
+
+```php
+$shipments->correctTracking($shipment, '7023210039414604', $clock->now(), $staff->id, 'Two digits swapped');
+$shipment->trackingCorrections();   // [TrackingCorrection: previous, corrected, at, actor, reason]
+```
+
+- **Kept**: the shipment keeps every correction, oldest first, in its `tracking_corrections` column: the number
+  replaced, the right one, the moment in UTC to the second, the actor's stable identifier and the reason, 1 to 255
+  characters on one line. `trackedAt` becomes the moment of the correction.
+- **Refused**: a shipment without a number yet, which `track()` takes, and the number it already has.
+- **Announced**: `ShipmentTrackingCorrected` — the shipment and the order — for the listener that sends the customer
+  the right link.
+
 ## Authorized to ship
 
 An order leaves once it is authorized. `Shipments::ship()` asks the `ShipmentAuthorization` services, tagged
@@ -142,9 +216,11 @@ $orders = $waves->release('january', $clock->now());   // the numbers of its ord
 
 | Table | Holds |
 |---|---|
-| `phil_commerce_logistics_shipment` | `id` (UUID v7), `order_number`, `line_items` (JSON, units by line), `shipped_at`, `carrier`, `tracking`; indexed by order |
+| `phil_commerce_logistics_shipment` | `id` (UUID v7), `order_number`, `line_items` (JSON, units by line), `shipped_at`, `carrier`, `tracking`, `tracked_at`, `tracking_corrections` (JSON, null until the first); indexed by order |
+| `phil_commerce_logistics_line_cancellation` | `id` (UUID v7), `order_number`, `line`, `quantity`, `cancelled_at`; indexed by order |
 | `phil_commerce_logistics_document` | `number` (primary key), `kind` (`delivery_note`, `picking_slip`), `order_number` (indexed), `shipment` (empty for a picking slip), `issued_at`; unique by kind, order and shipment |
 | `phil_commerce_logistics_wave` | `code` (primary key), `name`, `estimated_on` (date), `released_at`; indexed by release and day |
 | `phil_commerce_logistics_wave_order` | `order_number` (primary key), `wave` (indexed) |
 
-A reservation also keeps how many of its units already left, in its `shipped` column.
+A reservation also keeps how many of its units already left, in its `shipped` column, and how many it gave back
+before they left, in its `released` column.
