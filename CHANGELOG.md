@@ -6,6 +6,42 @@ All notable changes to `phil/commerce-logistics-bundle` will be documented in th
 
 Updates should follow the [Keep a CHANGELOG](https://keepachangelog.com/) principles.
 
+## 0.5.0-alpha - 2026-12-11
+
+A minor bump, since an order's total changes once its delivery is taxed.
+
+### Added
+
+- `Box` and `BoxFit`: a box of the packing station and the grams it carries at most, or an unknown limit (VA04 of the
+  watch sorting of 2026-12-01). `RateRequest` and `LabelRequest::of()` take the box the parcel is packed in;
+  `ShippingLabels::rates()` and `label()` refuse a parcel heavier than its box with `CarrierRefused::overweight()`
+  before asking any carrier. Exactly the limit passes, a gram more does not; a box without limit lets every parcel
+  through, its fit `Unknown`.
+- `ShippingTaxProcessor`, tagged after the core's `TaxOrderProcessor`: GST and QST on the delivery charged, as on the
+  goods it carries. The charge is shared among the tax categories of the lines that ship, in proportion to their bases,
+  the leftover cents to the largest remainders; each share is taxed with its category's rates, in `Tax` adjustments
+  without a line, of origin `shipping`. Requires `phil/tax`.
+- `Stock` implements the core's `SellableStock` and is tagged `phil_commerce.sellable_stock`: the cart review asks it
+  whether the open locations still hold the units of a product the cart holds, as `reserve()` would take them, and a
+  cart it no longer covers is not placed. A SKU tracked at no open location, one that allows backorders, and any
+  sellable but a product are always covered; what the order already holds — an order reopened — counts. Requires
+  `phil/commerce-bundle` 0.5.6.
+
+- `ShippingTaxProcessor` drops the rates the order's tax exemption lifts while it holds, at the instant of its clock,
+  given as its fourth argument, `$clock`. Delivery to a buyer exempted on a proof is exempted as the goods are.
+- The documentation of delivery taxes cites its sources: Revenu Québec's interpretation letter 00-0112425
+  (2001-02-19) and the CRA's GST/HST interpretation 52333 (2004-08-03), which make delivery follow the goods' tax
+  status and accept a split by their value applied consistently.
+
+### Changed
+
+- A delivery charge is now taxed: an order with a tax zone and a charged delivery gains `Tax` adjustments, and its
+  total changes. An application that taxed delivery itself removes its own processor.
+- Requires `phil/commerce-bundle` 0.5.6 in its constraint too, which still read 0.5.5.
+- The description in `composer.json` names the box weight limits and the delivery taxed as the goods it carries.
+- A test proves that `CanadaPostCarrier` cancels an answer too large once it has read past the limit, through a test
+  client that keeps the responses it returns.
+
 ## 0.4.0-alpha - 2026-12-08
 
 A change of schema in alpha, a minor bump: the tables of reservations and purchase orders each gain a `version`
@@ -181,15 +217,12 @@ it is due, or once an authorization of the application says so, and the table of
 - Requires the latest minor of each dependency (`doctrine/orm` 3.8, `symfony/event-dispatcher-contracts` 3.8,
   `symfony/http-client-contracts` 3.8, `symfony/polyfill-php86` 1.43, …), and of each development requirement
   (`doctrine/dbal` 4.6, `doctrine/doctrine-bundle` 3.4, `doctrine/persistence` 4.2).
+- It requires `phil/commerce-bundle` 0.5, the minor released the same evening.
 
 ### Fixed
 
 - It requires `phil/commerce-bundle` 0.4, the version published on 2026-11-20, beside which its requirement of 0.2 or
   0.3 kept it from installing.
-
-### Changed
-
-- It requires `phil/commerce-bundle` 0.5, the minor released the same evening.
 
 ## 0.1.0-alpha - 2026-11-20
 

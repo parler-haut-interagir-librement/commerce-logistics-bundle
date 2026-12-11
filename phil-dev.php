@@ -9,7 +9,8 @@ use Rector\Php55\Rector\String_\StringClassNameToClassConstantRector;
  */
 return [
     'paths' => ['src', 'tests'],
-    'docs' => ['public' => true],
+    // Revenu Québec and the reasonableness test of its letter, cited where delivery taxes are documented.
+    'docs' => ['public' => true, 'words' => ['Revenu', 'raisonnabilité']],
     'phpstan' => [
         // The fuzz targets run inside nikic/php-fuzzer, which gives them `$config`; PHPStan knows neither.
         'excludePaths' => ['tests/Fuzz/*'],
@@ -108,13 +109,6 @@ return [
         // The reader of Canada Post's answers on inputs nobody wrote, from the seeds of tests/Fuzz/corpus/<target>.
         'targets' => [
             'canada-post-answers' => 'tests/Fuzz/canada-post-answers.php',
-        ],
-    ],
-    // Passe taint de Psalm (ronde 104) : les chemins relus, faux positifs nommés un à un.
-    'psalm' => [
-        'suppress' => [
-            // un lien de la réponse n'est suivi que sur le schéma https, l'hôte et le port de l'API (uri()).
-            'TaintedSSRF' => ['src/Infrastructure/CanadaPost/CanadaPostCarrier.php'],
         ],
     ],
 ];

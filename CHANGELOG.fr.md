@@ -1,4 +1,4 @@
-<!-- phil-dev source-sha256=620dd6fee3a35e26d601b068f2b0ee384953312207ea2b58a8c4234f121a11be -->
+<!-- phil-dev source-sha256=a37d9af16d1d2e73bf27e4aff1876efed04ffecbbe4b77fe54928873fb893f29 -->
 # Journal des modifications
 
 [English](CHANGELOG.md)
@@ -7,9 +7,46 @@ Tous les changements notables de `phil/commerce-logistics-bundle` sont consigné
 
 Les mises à jour suivent les principes de [Keep a CHANGELOG](https://keepachangelog.com/).
 
-## Non publié
+## 0.5.0-alpha - 2026-12-11
 
-La prochaine version est la 0.4.0-alpha.
+Une hausse mineure, puisque le total d'une commande change une fois sa
+livraison taxée.
+
+### Ajouté
+
+- `Box` et `BoxFit` : une boîte du poste d'emballage et les grammes qu'elle porte au plus, ou une limite inconnue (VA04
+  du tri des veilles du 2026-12-01). `RateRequest` et `LabelRequest::of()` prennent la boîte où le colis est emballé ;
+  `ShippingLabels::rates()` et `label()` refusent un colis plus lourd que sa boîte par `CarrierRefused::overweight()`
+  avant d'interroger un transporteur. La limite exacte passe, un gramme de plus non ; une boîte sans limite laisse
+  passer tout colis, son ajustement `Unknown`.
+- `ShippingTaxProcessor`, étiqueté après le `TaxOrderProcessor` du noyau : la TPS et la TVQ sur la livraison facturée,
+  comme sur les biens qu'elle transporte. Les frais sont partagés entre les catégories de taxe des lignes expédiées, au
+  prorata de leurs bases, les cents restants aux plus grands restes ; chaque part est taxée aux taux de sa catégorie,
+  en ajustements `Tax` sans ligne, d'origine `shipping`. Requiert `phil/tax`.
+- `Stock` implémente le `SellableStock` du noyau et est étiqueté `phil_commerce.sellable_stock` : la revue du panier
+  lui demande si les emplacements ouverts détiennent encore les unités d'un produit que porte le panier, comme
+  `reserve()` les prendrait, et un panier qu'il ne couvre plus n'est pas passé. Un SKU suivi à aucun emplacement
+  ouvert, un SKU qui accepte les commandes en attente et tout vendable autre qu'un produit sont toujours couverts ; ce
+  que la commande retient déjà — une commande rouverte — compte. Requiert `phil/commerce-bundle` 0.5.6.
+
+- `ShippingTaxProcessor` retire les taux que lève l'exonération de taxe de la commande tant qu'elle tient, à
+  l'instant de son horloge, donnée comme quatrième argument, `$clock`. La livraison à un acheteur exonéré sur pièce
+  est exonérée comme les biens.
+- La documentation des taxes de livraison cite ses sources : la lettre d'interprétation 00-0112425 de Revenu Québec
+  (2001-02-19) et l'interprétation TPS/TVH 52333 de l'ARC (2004-08-03), qui font suivre à la livraison le statut
+  fiscal des biens et acceptent une répartition selon leur valeur appliquée de façon constante.
+
+### Modifié
+
+- Des frais de livraison sont désormais taxés : une commande avec une zone de taxe et une livraison facturée gagne des
+  ajustements `Tax`, et son total change. Une application qui taxait la livraison elle-même retire son processeur.
+- Exige `phil/commerce-bundle` 0.5.6 dans sa contrainte aussi, qui disait encore 0.5.5.
+- La description du `composer.json` nomme les limites de poids des boîtes et la livraison taxée comme les biens
+  qu'elle transporte.
+- Un test prouve que `CanadaPostCarrier` annule une réponse trop grande dès qu'il en a lu plus que la limite, par un
+  client de test qui garde les réponses qu'il rend.
+
+## 0.4.0-alpha - 2026-12-08
 
 Un changement de schéma en alpha, une hausse mineure : les tables des réservations et des bons de commande gagnent
 chacune une colonne `version`, 1 pour les lignes déjà là ; les réservations gagnent une colonne `released`, 0 pour les
@@ -197,15 +234,12 @@ colonnes, `forced_by` et `force_reason`, nulles pour les expéditions déjà là
 - Exige la dernière version mineure de chaque dépendance (`doctrine/orm` 3.8, `symfony/event-dispatcher-contracts`
   3.8, `symfony/http-client-contracts` 3.8, `symfony/polyfill-php86` 1.43, …) et de chaque dépendance de
   développement (`doctrine/dbal` 4.6, `doctrine/doctrine-bundle` 3.4, `doctrine/persistence` 4.2).
+- Il exige `phil/commerce-bundle` 0.5, la version mineure publiée le même soir.
 
 ### Corrigé
 
 - Il exige `phil/commerce-bundle` 0.4, la version publiée le 2026-11-20, à côté de laquelle son exigence de 0.2 ou
   0.3 l'empêchait de s'installer.
-
-### Modifié
-
-- Il exige `phil/commerce-bundle` 0.5, la version mineure publiée le même soir.
 
 ## 0.1.0-alpha - 2026-11-20
 

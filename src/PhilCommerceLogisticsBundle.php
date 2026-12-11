@@ -32,6 +32,7 @@ use Phil\CommerceLogisticsBundle\Application\Shipments;
 use Phil\CommerceLogisticsBundle\Application\ShippingDocuments;
 use Phil\CommerceLogisticsBundle\Application\ShippingLabels;
 use Phil\CommerceLogisticsBundle\Application\ShippingProcessor;
+use Phil\CommerceLogisticsBundle\Application\ShippingTaxProcessor;
 use Phil\CommerceLogisticsBundle\Application\ShippingWaves;
 use Phil\CommerceLogisticsBundle\Application\ShopUnitsFirst;
 use Phil\CommerceLogisticsBundle\Application\Stock;
@@ -215,6 +216,10 @@ final class PhilCommerceLogisticsBundle extends AbstractBundle
         // core's taxes. The catalogue's processor is named by its class, without depending on the catalogue: the
         // constraint is ignored when the catalogue is not installed.
         $services->set(ShippingProcessor::class)->autowire()->tag('phil_commerce.order_processor', ['after' => self::PROMOTION_PROCESSOR, 'before' => TaxOrderProcessor::class]);
+        // Delivery is taxed after the lines, as the goods it carries are: only the lines that ship share it.
+        $services->set(ShippingTaxProcessor::class)->autowire()
+            ->arg('$lineShipping', inline_service(EveryLineShipping::class)->args([tagged_iterator(self::LINE_SHIPPING_TAG)]))
+            ->tag('phil_commerce.order_processor', ['after' => TaxOrderProcessor::class]);
         /** @var array{window_days: int, online_channels: list<string>} $conventions */
         $conventions = $config['conventions'];
         $services->set(ConventionStock::class)->autowire()
@@ -226,10 +231,12 @@ final class PhilCommerceLogisticsBundle extends AbstractBundle
         $services->set(InventoryValue::class)->autowire();
         $services->alias(InventoryValuation::class, InventoryValue::class)->public();
         $this->loadCosting($config, $container);
-        // Shipped units are announced on the application's event dispatcher, when it has one.
+        // Shipped units are announced on the application's event dispatcher, when it has one; the core's cart review
+        // asks it whether a cart's products are still in stock.
         $services->set(Stock::class)->autowire()
             ->arg('$dispatcher', service('event_dispatcher')->nullOnInvalid())
             ->arg('$costing', service(Costing::class)->nullOnInvalid())
+            ->tag('phil_commerce.sellable_stock')
             ->public();
         // An order leaves once its payments cover it, or once one of the application's authorizations says so; nobody
         // forces a shipment until the application aliases its own ShipmentForcing. A forced shipment is announced. A
