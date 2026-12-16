@@ -6,6 +6,18 @@ All notable changes to `phil/commerce-logistics-bundle` will be documented in th
 
 Updates should follow the [Keep a CHANGELOG](https://keepachangelog.com/) principles.
 
+## 0.5.1-alpha - 2026-12-16
+
+### Changed
+
+- Requires `phil/ddd-bundle` 0.4, `phil/money` 0.2 and `phil/url` 0.2, the minor versions published on 2026-12-15, and
+  no earlier ones.
+
+### Security
+
+- Requires `phil/commerce-bundle` 0.5.8-alpha, its latest security release; earlier versions are no longer accepted.
+- Requires `phil/ddd-bundle` 0.4.1-alpha, its latest security release; earlier versions are no longer accepted.
+
 ## 0.5.0-alpha - 2026-12-11
 
 A minor bump, since an order's total changes once its delivery is taxed.
