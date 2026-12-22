@@ -1,4 +1,4 @@
-<!-- phil-dev source-sha256=4360e928ca3232da94d8037adadcc66ed90b34619939faa01b4141b06e0f7d16 -->
+<!-- phil-dev source-sha256=db318a40c267cb0bb60509daadc51d651b6369575ea66d37e4cac490079f419f -->
 # Journal des modifications
 
 [English](CHANGELOG.md)
@@ -6,6 +6,13 @@
 Tous les changements notables de `phil/commerce-logistics-bundle` sont consignés dans ce fichier.
 
 Les mises à jour suivent les principes de [Keep a CHANGELOG](https://keepachangelog.com/).
+
+## 0.6.1-alpha - 2026-12-22
+
+### Corrigé
+
+- Le jeton d'accès de Postes Canada est gardé pendant le temps prévu autour d'un changement d'heure, quand l'horloge est
+  dans un fuseau qui en a un : l'écart était d'une heure.
 
 ## 0.6.0-alpha - 2026-12-18
 
