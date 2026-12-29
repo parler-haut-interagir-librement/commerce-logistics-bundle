@@ -11,6 +11,7 @@ use Doctrine\DBAL\Schema\Column;
 use Doctrine\DBAL\Schema\TableDiff;
 use Doctrine\DBAL\Tools\DsnParser;
 use Doctrine\ORM\EntityManager;
+use Doctrine\ORM\Events;
 use Doctrine\ORM\OptimisticLockException;
 use Doctrine\ORM\ORMSetup;
 use Doctrine\ORM\Tools\SchemaTool;
@@ -56,6 +57,7 @@ use Phil\CommerceLogisticsBundle\Domain\Stock\MovementKind;
 use Phil\CommerceLogisticsBundle\Domain\Stock\ReservationState;
 use Phil\CommerceLogisticsBundle\Domain\ValueObject\SaleCost;
 use Phil\CommerceLogisticsBundle\Domain\ValueObject\ValuedStock;
+use Phil\CommerceLogisticsBundle\Infrastructure\Doctrine\BinaryKeysListener;
 use Phil\CommerceLogisticsBundle\Infrastructure\Doctrine\DoctrineLogisticsRepository;
 use Phil\Money\Currency;
 use Phil\Money\Money;
@@ -118,7 +120,10 @@ abstract class ServerTestCase extends TestCase
         $configuration->enableNativeLazyObjects(true);
 
         /** @phpstan-ignore argument.type (the parameters come from DBAL's own parser, or name a SQLite file) */
-        return new EntityManager(DriverManager::getConnection($this->parameters() ?? []), $configuration);
+        $entityManager = new EntityManager(DriverManager::getConnection($this->parameters() ?? []), $configuration);
+        $entityManager->getEventManager()->addEventListener(Events::loadClassMetadata, new BinaryKeysListener());
+
+        return $entityManager;
     }
 
     #[Override]
@@ -220,6 +225,39 @@ abstract class ServerTestCase extends TestCase
             [[MovementKind::Received, 10, null], [MovementKind::Adjusted, -3, 'COUNT-1'], [MovementKind::Adjusted, 5, 'COUNT-2']],
             array_map(static fn (StockMovement $movement): array => [$movement->kind, $movement->onHandChange, $movement->reference], $this->repository->journal('DICE', 'warehouse')),
         );
+    }
+
+    /**
+     * The second buyer loaded the level before the first one reserved; under the lock, it sees what is left.
+     */
+    public function testALockedLevelIsReadAgainAndAnOrderReservedBeforeItsFlushIsNotReservedTwice(): void
+    {
+        $at = new DateTimeImmutable('2026-12-25 10:00:00 UTC');
+        $this->repository->addLocation(Location::of('warehouse', 'Entrepôt', 10));
+        $stock = new Stock($this->repository, $this->repository);
+        $stock->receive('DICE', 'warehouse', 3, $at);
+        $stock->receive('MAP', 'warehouse', 1, $at);
+
+        $this->entityManager->flush();
+        self::assertCount(1, $this->repository->levelsOf('DICE'));
+
+        $other = $this->newEntityManager();
+        $otherRepository = new DoctrineLogisticsRepository($other);
+        $otherStock = new Stock($otherRepository, $otherRepository);
+        self::assertSame(3, $otherStock->available('DICE'));
+
+        $order = $this->order('2026-0001', ['DICE' => 2]);
+        $stock->reserve($order, $at);
+        $stock->reserve($order, $at);
+
+        $this->entityManager->flush();
+        self::assertSame(1, $stock->available('DICE'));
+
+        $other->wrapInTransaction(static function () use ($otherRepository, $otherStock): void {
+            $otherRepository->lock(['DICE']);
+            self::assertSame(1, $otherStock->available('DICE'));
+        });
+        $other->getConnection()->close();
     }
 
     /**

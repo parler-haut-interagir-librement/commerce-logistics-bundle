@@ -1,4 +1,4 @@
-<!-- phil-dev source-sha256=4093284a4cc7bc402f0c26ebdf1a5450160ebee1c02cc45188dac1d6c3705fa8 -->
+<!-- phil-dev source-sha256=15434ec27b186bd670deffaba39215a1ce99ec52c564ed38eac74a092df4f4fd -->
 # Journal des modifications
 
 [English](CHANGELOG.md)
@@ -6,6 +6,38 @@
 Tous les changements notables de `phil/commerce-logistics-bundle` sont consignés dans ce fichier.
 
 Les mises à jour suivent les principes de [Keep a CHANGELOG](https://keepachangelog.com/).
+
+## 0.7.0-alpha - 2026-12-29
+
+### Sécurité
+
+- **Migration.** Sur MySQL et MariaDB, les réservations, envois, annulations, documents, numéros de série,
+  impressions, vague et coûts de la commande `A-1` ne sont plus trouvés pour `a-1`, et les marges n'additionnent plus
+  deux commandes en une : `BinaryKeysListener` donne à `order_number`, et à la `reference` du stock et des coûts, la
+  collation `utf8mb4_bin`. Les propriétaires des unités et les personnes qui forcent un envoi la prennent dans la même
+  migration. Voir [Mise à niveau vers la 0.7](doc/fr/installation.md#mise-à-niveau-vers-la-07).
+- Demande `phil/commerce-bundle` 0.8, et n'accepte plus les versions antérieures, où MySQL et MariaDB prenaient l'une pour
+  l'autre deux commandes dont les numéros diffèrent par la casse. Exécutez sa migration sur MySQL et MariaDB.
+
+### Ajouté
+
+- `OrderReservations` réserve le stock d'une commande au moment où elle est passée, pour un module qui vend à plusieurs
+  acheteurs à la fois : `lock()` fait attendre les autres commandes des mêmes produits et relit leurs niveaux,
+  `reserve()` est celle de `Stock`. À partir de la 0.4, `phil/commerce-storefront-bundle` l'appelle sans réglage.
+- Le contrat `StockLocks`, que l'adaptateur Doctrine réalise. Une application qui enregistre le stock par ses propres
+  adaptateurs, sans DoctrineBundle, en déclare un.
+
+### Modifié
+
+- Demande `doctrine/dbal` 4.6 par son nom, qui venait jusqu'ici avec l'ORM.
+- Accepte `phil/ddd-bundle` 0.6, la version mineure qu'ouvre sa branche principale, ainsi que 0.5.
+- Une commande annulée, expirée sans paiement ou forcée à `cancelled` rend les unités qu'elle tient encore :
+  `CancelledOrderStock` écoute l'événement `OrderCancelled` du noyau. Une application qui appelait déjà
+  `Stock::release()` peut cesser ; l'appeler aussi ne change rien.
+
+### Corrigé
+
+- `Stock::reserve()` appelée deux fois avant un même flush ne réserve plus la commande deux fois.
 
 ## 0.6.2-alpha - 2026-12-26
 
