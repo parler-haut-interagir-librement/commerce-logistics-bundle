@@ -1,4 +1,4 @@
-<!-- phil-dev source-sha256=15434ec27b186bd670deffaba39215a1ce99ec52c564ed38eac74a092df4f4fd -->
+<!-- phil-dev source-sha256=08a71c38ed082ca0dddcd18cb8c76cc5be8d1e2983b9f4e53a4e814d81a04871 -->
 # Journal des modifications
 
 [English](CHANGELOG.md)
@@ -6,6 +6,19 @@
 Tous les changements notables de `phil/commerce-logistics-bundle` sont consignés dans ce fichier.
 
 Les mises à jour suivent les principes de [Keep a CHANGELOG](https://keepachangelog.com/).
+
+## 0.7.1-alpha - 2027-01-01
+
+### Modifié
+
+- Accepte `phil/ddd-bundle` 0.7, la version mineure qu'ouvre sa branche principale, ainsi que 0.5 et 0.6.
+- Accepte `phil/commerce-bundle` 0.9, la version mineure qu'ouvre sa branche principale, ainsi que 0.8.
+
+### Corrigé
+
+- Le nom d'un emplacement et l'étiquette d'un mode de livraison sont refusés au-delà de 255 caractères : ils
+  atteignaient la colonne, que la base refusait par une erreur, ou que MySQL coupait sans rien dire hors de son mode
+  strict.
 
 ## 0.7.0-alpha - 2026-12-29
 
